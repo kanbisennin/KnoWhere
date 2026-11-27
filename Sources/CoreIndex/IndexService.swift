@@ -54,6 +54,7 @@ public final class IndexService {
     private var pendingTimer: DispatchSourceTimer?
     private var periodicSaveTimer: DispatchSourceTimer?
     private var fullScanRunning = false
+    private var restrictedIDs: Set<UInt64> = []   // 已确认无法读取的目录 (增量重扫直接跳过)
     private var lastPublish = 0.0
     private var lastSaveAt = 0.0
     private var lastStructuralRescanAt = 0.0
@@ -105,13 +106,17 @@ public final class IndexService {
         }
     }
 
-    /// 手动重建索引
+    /// 手动重建索引 (重新试探全部目录, 权限变化后可恢复索引)
     public func rescanAll() {
         queue.async { [self] in
             guard !fullScanRunning else { return }
+            restrictedIDs.removeAll()
+            statusValue.restrictedDirs = 0
+            statusValue.restrictedTCC = 0
+            statusValue.restrictedUnixPerms = 0
             for info in store.roots {
                 if let root = roots.first(where: { $0.path == info.path }) {
-                    rescanVolume(root)
+                    rescanVolume(root, retryRestricted: true)
                 }
             }
             statusValue.phase = .ready
@@ -237,17 +242,24 @@ public final class IndexService {
         fullScanRunning = false
     }
 
-    /// 迭代式深度扫描 (栈代替递归, 防深目录爆栈)
-    private func scanSubtree(rootID: UInt64, rootPath: String, recursive: Bool, removeMissing: Bool) {
+    /// 迭代式深度扫描 (栈代替递归, 防深目录爆栈)。
+    /// retryRestricted=true 时重新试探已标记为不可读的目录 (用户点"重建索引" = 权限可能已变化)。
+    private func scanSubtree(rootID: UInt64, rootPath: String, recursive: Bool, removeMissing: Bool, retryRestricted: Bool = false) {
         guard let scanner else { return }
         var stack: [(UInt64, String)] = [(rootID, rootPath)]
         while let (dirID, dirPath) = stack.popLast() {
             statusValue.currentPath = dirPath
             dirStartTime = CFAbsoluteTimeGetCurrent()
+            if !retryRestricted, restrictedIDs.contains(dirID) {
+                // 明确无法索引的目录: 静默跳过 (子树原样保留), 不计数不提示
+                store.preserveSubtree(rootID: dirID)
+                continue
+            }
             let (fd, openErr) = DirOpen.openEx(dirPath)
             if fd < 0 {
-                // 无权限: 跳过, 但其子树原样保留 —
+                // 无权限: 记入忽略名单, 子树原样保留 —
                 // 内容可能来自缓存或更高权限进程, 读不到 ≠ 不存在
+                restrictedIDs.insert(dirID)
                 store.preserveSubtree(rootID: dirID)
                 statusValue.restrictedDirs += 1
                 if openErr == EPERM {
@@ -440,12 +452,13 @@ public final class IndexService {
     }
 
     /// 整卷重扫: 代数推进 + 重扫 + 单卷陈旧清理
-    private func rescanVolume(_ root: VolumeRoot) {
+    private func rescanVolume(_ root: VolumeRoot, retryRestricted: Bool = false) {
         guard let info = store.roots.first(where: { $0.path == root.path }) else { return }
         store.beginScan()
         statusValue.phase = .scanning
         statusValue.volumeLabel = root.path
-        scanSubtree(rootID: info.nodeID, rootPath: root.path, recursive: true, removeMissing: false)
+        scanSubtree(rootID: info.nodeID, rootPath: root.path, recursive: true, removeMissing: false,
+                    retryRestricted: retryRestricted)
         store.sweepStale(under: info.nodeID)
     }
 
