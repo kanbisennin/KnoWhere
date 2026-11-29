@@ -100,10 +100,18 @@ struct ContentView: View {
             .width(min: 120, ideal: 150)
         }
         .contextMenu(forSelectionType: Hit.ID.self) { ids in
-            if let hit = model.hit(for: ids.first ?? "") {
-                Button("打开") { model.open(hit) }
-                Button("在 Finder 中显示") { model.reveal(hit) }
-                Button("拷贝路径") { model.copyPath(hit) }
+            let selected = model.hits(for: ids)
+            if !selected.isEmpty {
+                Button("打开") { selected.forEach { model.open($0) } }
+                Button("在 Finder 中显示") { model.revealFiles(selected) }
+                Divider()
+                Button("复制") { model.copyFiles(selected) }
+                Button("移动到…") { model.moveFiles(selected) }
+                Button("压缩为 ZIP") { model.compress(selected) }
+                Divider()
+                Button("移到废纸篓") { model.trashFiles(selected) }
+                Divider()
+                Button("拷贝路径") { model.copyPaths(selected) }
             }
         } primaryAction: { ids in
             // 双击 = 打开
@@ -184,13 +192,6 @@ struct ContentView: View {
                     .foregroundStyle(.tertiary)
             }
             Spacer()
-            if model.status.restrictedDirs > 0 {
-                Text(restrictedText)
-                    .font(.caption)
-                    .foregroundStyle(model.status.restrictedTCC > 0 ? Color.orange : Color.secondary)
-                    .lineLimit(1)
-                    .help(restrictedHelp)
-            }
             if model.status.pendingChanges > 0 {
                 Text("待同步 \(model.status.pendingChanges)")
                     .foregroundStyle(.secondary)
@@ -212,22 +213,6 @@ struct ContentView: View {
     // MARK: 辅助
 
     private var itemCount: Int { model.status.items }
-
-    /// 无权限目录的分级文案: TCC 类才提示授权, 纯 Unix 权限类属正常现象
-    private var restrictedText: String {
-        let total = Fmt.count(model.status.restrictedDirs)
-        if model.status.restrictedTCC > 0 {
-            return "⚠ \(total) 个目录无法读取 (其中 \(Fmt.count(model.status.restrictedTCC)) 个需授予「完全磁盘访问」)"
-        }
-        return "\(total) 个系统保护目录未索引 (root 权限, 正常现象)"
-    }
-
-    private var restrictedHelp: String {
-        """
-        EPERM (TCC 隐私类): \(Fmt.count(model.status.restrictedTCC)) 个 — 需在系统设置授予「完全磁盘访问」
-        EACCES (系统保护类): \(Fmt.count(model.status.restrictedUnixPerms)) 个 — root 所有的系统目录 (如 /private/var/root), FDA 也无法越过 Unix 权限位, 与 Everything 的差异是其以 SYSTEM 服务运行
-        """
-    }
 
     private var phaseIcon: String {
         switch model.status.phase {

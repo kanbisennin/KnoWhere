@@ -76,12 +76,24 @@ enum Exclusions {
         "/private/tmp",
     ]
 
+    /// 特殊保护存储: 即使有「完全磁盘访问」, TCC 也按类目单独保护, 打开必弹授权窗
+    /// 且无索引价值 (照片图库由照片 App 管理) → 直接排除, 消除启动时的授权弹窗
+    static let userProtectedPaths: [String] = {
+        let home = NSHomeDirectory().lowercased()
+        return [
+            home + "/pictures/photos library.photoslibrary",
+        ]
+    }()
+
     static func isExcludedDirPath(_ path: String) -> Bool {
         var p = path
         while p.count > 1 && p.hasSuffix("/") { p.removeLast() }
         let lower = p.lowercased()
         for prefix in rootPrefixes {
             if lower == prefix || lower.hasPrefix(prefix + "/") { return true }
+        }
+        for pp in userProtectedPaths {
+            if lower == pp || lower.hasPrefix(pp + "/") { return true }
         }
         if lower.hasSuffix("/.") || lower.hasSuffix("/..") { return true }
         return isExcludedDirName(lower)
@@ -96,6 +108,9 @@ enum Exclusions {
         let lower = path.lowercased()
         for prefix in rootPrefixes {
             if lower == prefix || lower.hasPrefix(prefix + "/") { return true }
+        }
+        for pp in userProtectedPaths {
+            if lower == pp || lower.hasPrefix(pp + "/") { return true }
         }
         return false
     }
