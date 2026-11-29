@@ -1,6 +1,6 @@
 # KnoWhere
 
-macOS 版的 Everything 式即时文件搜索。轻量原生应用: SwiftUI + 系统级 API, **零第三方依赖, 应用本体 572 KB**。
+macOS即时文件搜索。轻量原生应用: SwiftUI + 系统级 API, **零第三方依赖, 应用本体 572 KB**。
 
 ## 原理
 
