@@ -77,7 +77,8 @@ public final class IndexService {
             persistDirPath = IndexPersistence.defaultURL().deletingLastPathComponent().path
             publish(force: true)
 
-            roots = VolumeDiscovery.indexRoots()
+            roots = ScanScope.effectiveRoots()
+            Exclusions.chosenPrefixBypass = roots.map { $0.path.lowercased() }
             let cacheURL = IndexPersistence.defaultURL()
 
             if let saved = IndexPersistence.load(from: cacheURL) {
@@ -126,6 +127,37 @@ public final class IndexService {
         }
     }
 
+    /// 应用扫描范围变更 (设置 → 扫描范围): 摘除已移除的根, 补扫新增的根,
+    /// 并按新路径重启事件监控。无需重启应用。
+    public func reloadRoots() {
+        queue.async { [self] in
+            guard !fullScanRunning else { return }
+            let newRoots = ScanScope.effectiveRoots()
+            let newPaths = Set(newRoots.map(\.path))
+            for info in store.roots where !newPaths.contains(info.path) {
+                store.removeVolumeRoot(nodeID: info.nodeID)
+            }
+            ensureScanner()
+            roots = newRoots
+            Exclusions.chosenPrefixBypass = newRoots.map { $0.path.lowercased() }
+            for r in newRoots where store.roots.first(where: { $0.path == r.path }) == nil {
+                store.beginScan()
+                let rootID = store.addRoot(path: r.path)
+                scanSubtree(rootID: rootID, rootPath: r.path, recursive: true, removeMissing: true)
+                store.sweepStale(under: rootID)
+            }
+            monitor?.stop()
+            monitor = nil
+            if !newRoots.isEmpty {
+                startMonitor(paths: newRoots.map(\.path))
+            }
+            statusValue.phase = .ready
+            refreshTotals()
+            publish(force: true)
+            saveIndexOnQueue()
+        }
+    }
+
     /// 供 CLI: 同步执行全量扫描 (不启动监控); useCache 则优先加载快照
     @discardableResult
     public func scanSynchronously(paths: [String]? = nil, useCache: Bool = false, saveCache: Bool = false) -> Status {
@@ -136,7 +168,8 @@ public final class IndexService {
 
             roots = paths.map { list in
                 list.map { VolumeRoot(path: $0, name: ($0 as NSString).lastPathComponent) }
-            } ?? VolumeDiscovery.indexRoots()
+            } ?? ScanScope.effectiveRoots()
+            Exclusions.chosenPrefixBypass = roots.map { $0.path.lowercased() }
 
             if useCache, let saved = IndexPersistence.load(from: IndexPersistence.defaultURL()) {
                 let t0 = CFAbsoluteTimeGetCurrent()
