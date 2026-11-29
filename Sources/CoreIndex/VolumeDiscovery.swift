@@ -85,12 +85,19 @@ enum Exclusions {
         ]
     }()
 
+    /// 用户显式选择的扫描根 (小写)。若根本身位于排除前缀之下
+    /// (如自定义选择的 /Volumes/Backup), 则不对其内部套用该前缀规则,
+    /// 否则自定义根会被系统排除规则误清空。由 IndexService 在扫描/监控前注入。
+    static var chosenPrefixBypass: [String] = []
+
     static func isExcludedDirPath(_ path: String) -> Bool {
         var p = path
         while p.count > 1 && p.hasSuffix("/") { p.removeLast() }
         let lower = p.lowercased()
         for prefix in rootPrefixes {
-            if lower == prefix || lower.hasPrefix(prefix + "/") { return true }
+            guard lower == prefix || lower.hasPrefix(prefix + "/") else { continue }
+            let covered = chosenPrefixBypass.contains { $0 == prefix || $0.hasPrefix(prefix + "/") }
+            if !covered { return true }
         }
         for pp in userProtectedPaths {
             if lower == pp || lower.hasPrefix(pp + "/") { return true }
@@ -103,11 +110,13 @@ enum Exclusions {
         dirNames.contains(lowerName)
     }
 
-    /// FSEvents 事件路径过滤
+    /// FSEvents 事件路径过滤 (同样套用排除前缀豁免)
     static func isExcludedEventPath(_ path: String) -> Bool {
         let lower = path.lowercased()
         for prefix in rootPrefixes {
-            if lower == prefix || lower.hasPrefix(prefix + "/") { return true }
+            guard lower == prefix || lower.hasPrefix(prefix + "/") else { continue }
+            let covered = chosenPrefixBypass.contains { $0 == prefix || $0.hasPrefix(prefix + "/") }
+            if !covered { return true }
         }
         for pp in userProtectedPaths {
             if lower == pp || lower.hasPrefix(pp + "/") { return true }

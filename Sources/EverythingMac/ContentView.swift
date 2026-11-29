@@ -17,6 +17,16 @@ struct ContentView: View {
             statusBar
         }
         .onAppear { searchFocused = true }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    openSettingsWindow()
+                } label: {
+                    Image(systemName: "gearshape")
+                }
+                .help("设置 (⌘,)")
+            }
+        }
     }
 
     // MARK: 搜索栏

@@ -30,6 +30,7 @@ final class AppViewModel: ObservableObject {
     private var autoRefreshTask: Task<Void, Never>?
     private var searchGeneration = 0
     private var terminateObserver: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
 
     init() {
         service.onStatus = { [weak self] s in
@@ -50,12 +51,27 @@ final class AppViewModel: ObservableObject {
         ) { [service] _ in
             service.saveIndexNow()
         }
+
+        // 设置页动作: 范围变更 → 原地增删; 立即重建索引
+        observers.append(contentsOf: [
+            NotificationCenter.default.addObserver(
+                forName: .efmRootsChanged, object: nil, queue: .main
+            ) { [service] _ in
+                service.reloadRoots()
+            },
+            NotificationCenter.default.addObserver(
+                forName: .efmRescanAll, object: nil, queue: .main
+            ) { [service] _ in
+                service.rescanAll()
+            },
+        ])
     }
 
     deinit {
         if let terminateObserver {
             NotificationCenter.default.removeObserver(terminateObserver)
         }
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
     }
 
     // MARK: 搜索
